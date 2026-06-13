@@ -1,0 +1,419 @@
+import pytest
+
+from harvester.harvest import HarvestSource, Record
+
+
+@pytest.fixture
+def valid_iso_2_record(
+    interface, organization_data, source_data_waf_iso19115_2, job_data_waf_iso19115_2
+):
+    interface.add_organization(organization_data)
+    interface.add_harvest_source(source_data_waf_iso19115_2)
+    harvest_job = interface.add_harvest_job(job_data_waf_iso19115_2)
+
+    harvest_source = HarvestSource(harvest_job.id)
+    harvest_source.acquire_minimum_external_data()
+    external_records_to_process = harvest_source.external_records_to_process()
+
+    records = list(external_records_to_process)
+
+    # Filter for the record with 'valid_iso2' in the identifier
+    target_record = next(
+        (
+            record
+            for record in records
+            if "http://localhost:80/iso_2_waf/valid_iso2.xml" == record.identifier
+        ),
+        None,
+    )
+
+    if target_record is None:
+        raise ValueError("Could not find record with 'valid_iso2.xml' in identifier")
+
+    yield target_record
+
+
+@pytest.fixture
+def valid_iso_2_too_many_keywords_record(
+    interface, organization_data, source_data_waf_iso19115_2, job_data_waf_iso19115_2
+):
+    interface.add_organization(organization_data)
+    interface.add_harvest_source(source_data_waf_iso19115_2)
+    harvest_job = interface.add_harvest_job(job_data_waf_iso19115_2)
+
+    harvest_source = HarvestSource(harvest_job.id)
+    harvest_source.acquire_minimum_external_data()
+    external_records_to_process = harvest_source.external_records_to_process()
+    records = list(external_records_to_process)
+
+    # Filter for the record with 'valid_iso_too_many_keywords' in the identifier
+    target_record = next(
+        (
+            record
+            for record in records
+            if "valid_iso_too_many_keywords" in record.identifier
+        ),
+        None,
+    )
+
+    if target_record is None:
+        raise ValueError(
+            "Could not find record with 'valid_iso_too_many_keywords' in identifier"
+        )
+
+    yield target_record
+
+
+class TestValidateDataset:
+    def test_validate_dcatus_federal(
+        self,
+        interface,
+        organization_data,
+        source_data_dcatus,
+        job_data_dcatus,
+    ):
+        interface.add_organization(organization_data)
+        interface.add_harvest_source(source_data_dcatus)
+        harvest_job = interface.add_harvest_job(job_data_dcatus)
+
+        harvest_source = HarvestSource(harvest_job.id)
+        harvest_source.acquire_minimum_external_data()
+        external_records_to_process = harvest_source.external_records_to_process()
+
+        # "cftc-dc1" is always the first one
+        test_record = next(external_records_to_process)
+        assert test_record.validate()
+
+    def test_validate_dcatus_non_federal(
+        self,
+        interface,
+        organization_data,
+        source_data_dcatus_single_record_non_federal,
+        job_data_dcatus_non_federal,
+    ):
+        interface.add_organization(organization_data)
+        interface.add_harvest_source(source_data_dcatus_single_record_non_federal)
+        harvest_job = interface.add_harvest_job(job_data_dcatus_non_federal)
+
+        harvest_source = HarvestSource(harvest_job.id)
+        harvest_source.acquire_minimum_external_data()
+        external_records_to_process = harvest_source.external_records_to_process()
+
+        # "cftc-dc1" is always the first one
+        test_record = next(external_records_to_process)
+        assert test_record.validate()
+
+    def test_invalid_license_uri_dcatus_non_federal(
+        self,
+        interface,
+        organization_data,
+        source_data_dcatus_bad_license_uri,
+        job_data_dcatus_non_federal,
+    ):
+        interface.add_organization(organization_data)
+        interface.add_harvest_source(source_data_dcatus_bad_license_uri)
+        harvest_job = interface.add_harvest_job(job_data_dcatus_non_federal)
+
+        harvest_source = HarvestSource(harvest_job.id)
+        harvest_source.acquire_minimum_external_data()
+        external_records_to_process = harvest_source.external_records_to_process()
+
+        # "cftc-dc1" is always the first one
+        test_record = next(external_records_to_process)
+
+        assert not test_record.validate()
+
+        # omitting the entire message for brevity
+        # see the fixture for more details
+        errors = [
+            e[0] for e in interface.get_harvest_record_errors_by_job(harvest_job.id)
+        ]
+
+        assert len(errors) == 1
+
+        # ruff: noqa E501
+        expected = "<ValidationError: \"$.license, 'center' does not match any of the acceptable formats: 'uri', 'null', '^(\\[\\[REDACTED).*?(\\]\\])$'\">"
+        assert errors[0].message == expected
+
+    def test_multiple_invalid(
+        self,
+        interface,
+        organization_data,
+        source_data_dcatus_multiple_invalid,
+        job_data_dcatus_non_federal,
+    ):
+        interface.add_organization(organization_data)
+        interface.add_harvest_source(source_data_dcatus_multiple_invalid)
+        harvest_job = interface.add_harvest_job(job_data_dcatus_non_federal)
+
+        harvest_source = HarvestSource(harvest_job.id)
+        harvest_source.acquire_minimum_external_data()
+        external_records_to_process = harvest_source.external_records_to_process()
+
+        # "cftc-dc1" is always the first one
+        test_record = next(external_records_to_process)
+
+        assert not test_record.validate()
+
+        errors = [
+            e[0] for e in interface.get_harvest_record_errors_by_job(harvest_job.id)
+        ]
+        assert len(errors) == 3
+
+        # ruff: noqa E501
+        expected = [
+            "<ValidationError: '$.contactPoint.hasEmail, \\'ocagoadmin@oakgov.com\\' does not match any of the acceptable formats: \"^mailto:[\\w\\_\\~\\!\\$\\&\\'\\(\\)\\*\\+\\,\\;\\=\\:.-]+@[\\w.-]+\\.[\\w.-]+?$\", \\'^(\\[\\[REDACTED).*?(\\]\\])$\\''>",
+            "<ValidationError: \"$.distribution[0].accessURL, '//////not-a-url.example.com/' does not match any of the acceptable formats: 'uri', 'null', '^(\\[\\[REDACTED).*?(\\]\\])$'\">",
+            "<ValidationError: \"$.license, 'center' does not match any of the acceptable formats: 'uri', 'null', '^(\\[\\[REDACTED).*?(\\]\\])$'\">",
+        ]
+
+        for i in range(len(errors)):
+            assert errors[i].message.startswith(expected[i])
+
+    def test_invalid_description_too_long_dcatus_federal(
+        self,
+        interface,
+        organization_data,
+        source_data_dcatus_long_description,
+        job_data_dcatus_long_description,
+    ):
+        interface.add_organization(organization_data)
+        interface.add_harvest_source(source_data_dcatus_long_description)
+        harvest_job = interface.add_harvest_job(job_data_dcatus_long_description)
+
+        harvest_source = HarvestSource(harvest_job.id)
+        harvest_source.acquire_minimum_external_data()
+        external_records_to_process = harvest_source.external_records_to_process()
+
+        # Get the first record
+        test_record = next(external_records_to_process)
+
+        assert not test_record.validate()
+
+        errors = [
+            e[0] for e in interface.get_harvest_record_errors_by_job(harvest_job.id)
+        ]
+
+        assert len(errors) == 1
+
+        # Check that the error is about description being too long
+        expected_error_message = "does not match any of the acceptable formats: max string length requirement"
+        assert expected_error_message in errors[0].message
+
+    def test_none_in_dcatus_federal(
+        self,
+        interface,
+        organization_data,
+        source_data_dcatus_none_value,
+        job_data_dcatus_long_description,
+    ):
+        """
+        Test for the specific bug where the modified field was is Null
+        which then gets translated to None, and creates a weird message. The
+        format error string should not have duplicates of the same type.
+        """
+        interface.add_organization(organization_data)
+        interface.add_harvest_source(source_data_dcatus_none_value)
+        harvest_job = interface.add_harvest_job(job_data_dcatus_long_description)
+
+        harvest_source = HarvestSource(harvest_job.id)
+        harvest_source.acquire_minimum_external_data()
+        external_records_to_process = harvest_source.external_records_to_process()
+
+        # Get the first record
+        test_record: Record = next(external_records_to_process)
+        assert not test_record.validate()
+        errors = [
+            e[0] for e in interface.get_harvest_record_errors_by_job(harvest_job.id)
+        ]
+
+        # the bug we're testing for is modified is Null
+        assert len(errors) == 1
+
+        expected_error_message = "<ValidationError: \"$.modified, None does not match any of the acceptable formats: 'string'\">"
+        assert expected_error_message == errors[0].message
+
+    def test_valid_transformed_iso(
+        self,
+        valid_iso_2_record,
+    ):
+        valid_iso_2_record.transform()
+        assert valid_iso_2_record.validate()
+
+    def test_invalid_transformed_iso(
+        self,
+        interface,
+        valid_iso_2_record,
+    ):
+        valid_iso_2_record.transform()
+
+        # we increased our contactPoint options in mdtranslator
+        # so this actually gets pulled so deleting it here
+        del valid_iso_2_record.transformed_data["contactPoint"]
+
+        # validator logs exceptions when the dataset is invalid
+        valid_iso_2_record.validate()
+        errors = [
+            e[0]  # returns a tuple, first is the error
+            for e in interface.get_harvest_record_errors_by_job(
+                valid_iso_2_record.harvest_source.job_id
+            )
+        ]
+
+        # 'ExternalRecordToClass' caused by decoding error. not needed for this test.
+        del errors[0]
+
+        assert (
+            errors[0].message
+            == """<ValidationError: "$, 'contactPoint' is a required property">"""
+        )
+
+    def test_invalid_transformed_iso_too_many_keywords(
+        self,
+        interface,
+        valid_iso_2_too_many_keywords_record,
+    ):
+        # Transform the ISO record
+        valid_iso_2_too_many_keywords_record.transform()
+        valid_iso_2_too_many_keywords_record.fill_placeholders()
+
+        # This should fail validation due to too many keywords (2518 > 1000 limit)
+        assert not valid_iso_2_too_many_keywords_record.validate()
+
+        errors = [
+            e[0]  # returns a tuple, first is the error
+            for e in interface.get_harvest_record_errors_by_job(
+                valid_iso_2_too_many_keywords_record.harvest_source.job_id
+            )
+        ]
+
+        # 'ExternalRecordToClass' caused by decoding error. not needed for this test.
+        del errors[0]
+
+        assert len(errors) == 1
+
+        # Check that the error is about having too many keywords
+        expected_error_message = "does not match any of the acceptable formats: max string length requirement"
+        assert expected_error_message in errors[0].message
+
+    def test_transformed_iso_contact_placeholder(self, valid_iso_2_record):
+        valid_iso_2_record.transform()
+        del valid_iso_2_record.transformed_data["contactPoint"]
+
+        # now fill in the missing contactPoint
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+        assert (
+            "@gsa.gov"
+            in valid_iso_2_record.transformed_data["contactPoint"]["hasEmail"]
+        )
+        assert valid_iso_2_record.transformed_data["contactPoint"][
+            "hasEmail"
+        ].startswith("mailto:")
+
+    def test_transformed_iso_description_placeholder(self, valid_iso_2_record):
+        valid_iso_2_record.transform()
+        del valid_iso_2_record.transformed_data["description"]
+
+        # now fill in the missing items
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+
+        assert "No description" in valid_iso_2_record.transformed_data["description"]
+
+    def test_transformed_iso_keyword_placeholder(self, valid_iso_2_record):
+        valid_iso_2_record.transform()
+        del valid_iso_2_record.transformed_data["keyword"]
+
+        # now fill in the missing items
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+
+        assert len(valid_iso_2_record.transformed_data["keyword"]) == 1
+        assert valid_iso_2_record.transformed_data["keyword"][0] == "__"
+
+    def test_transformed_iso_publisher_placeholder(
+        self, organization_data, valid_iso_2_record
+    ):
+        valid_iso_2_record.transform()
+        del valid_iso_2_record.transformed_data["publisher"]
+
+        # now fill in the missing items
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+
+        assert valid_iso_2_record.transformed_data["publisher"] == {
+            "name": organization_data["name"]
+        }
+
+    def test_transformed_iso_downloadURL_placeholder(
+        self, organization_data, valid_iso_2_record
+    ):
+        valid_iso_2_record.transform()
+        valid_iso_2_record.transformed_data["distribution"][0][
+            "downloadURL"
+        ] = "www.example.com/"
+        # makes the record invalid
+        assert not valid_iso_2_record.validate()
+
+        # now fill in the missing items
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+
+        assert (
+            valid_iso_2_record.transformed_data["distribution"][0]["downloadURL"]
+            == "https://www.example.com/"
+        )
+
+    def test_transformed_iso_accessURL_placeholder(self, valid_iso_2_record):
+        valid_iso_2_record.transform()
+        valid_iso_2_record.transformed_data["distribution"][0][
+            "accessURL"
+        ] = "www.example.com/"
+        # makes the record invalid
+        assert not valid_iso_2_record.validate()
+
+        # now fill in the missing items
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+
+        assert (
+            valid_iso_2_record.transformed_data["distribution"][0]["accessURL"]
+            == "https://www.example.com/"
+        )
+
+    def test_transformed_iso_root_describedByType_placeholder(self, valid_iso_2_record):
+        valid_iso_2_record.transform()
+
+        # if `describedByType` is not in the root its valid
+        assert valid_iso_2_record.validate()
+
+        # test for invalid describedByType
+        valid_iso_2_record.transformed_data["describedByType"] = (
+            "WWW:LINK-1.0-http--link"
+        )
+        assert not valid_iso_2_record.validate()
+
+        # replace invalid describedByType with placeholder
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+        assert (
+            valid_iso_2_record.transformed_data["describedByType"]
+            == "application/octet-steam"
+        )
+
+    def test_transformed_iso_distribution_describedByType_placeholder(
+        self, valid_iso_2_record
+    ):
+        valid_iso_2_record.transform()
+        valid_iso_2_record.transformed_data["distribution"][0][
+            "describedByType"
+        ] = "WWW:LINK-1.0-http--link"
+        assert not valid_iso_2_record.validate()
+
+        valid_iso_2_record.fill_placeholders()
+        assert valid_iso_2_record.validate()
+        assert (
+            valid_iso_2_record.transformed_data["distribution"][0]["describedByType"]
+            == "application/octet-stream"
+        )

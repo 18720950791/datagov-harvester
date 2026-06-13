@@ -1,0 +1,137 @@
+name: 1 - Commit
+on: [push]
+
+permissions:
+    contents: read
+
+env:
+  PY_VERSION: "3.12.13"
+  POETRY_VERSION: "latest"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    name: Python Lint
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Set up Python ${{ env.PY_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PY_VERSION }}
+
+      - name: Install Poetry
+        uses: abatilo/actions-poetry@v3
+        with:
+          poetry-version: ${{ env.POETRY_VERSION }}
+          poetry-plugins: "poetry-plugin-export"
+
+      - name: Install Dependencies
+        run: |
+          poetry env use ${{ env.PY_VERSION }}
+          poetry install
+
+      - name: Run linting
+        run: make lint-check
+
+  test:
+    environment: development
+    env:
+        CF_SERVICE_USER: ${{secrets.CF_SERVICE_USER}}
+        CF_SERVICE_AUTH: ${{secrets.CF_SERVICE_AUTH}}
+        FLASK_APP_SECRET_KEY: ${{secrets.FLASK_APP_SECRET_KEY}}
+    runs-on: ubuntu-latest
+    name: Pytests
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Create local .env from sample
+        run: cp .env.sample .env
+      - name: Set up Python ${{ env.PY_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PY_VERSION }}
+
+      - name: Install Poetry
+        uses: abatilo/actions-poetry@v3
+        with:
+          poetry-version: ${{ env.POETRY_VERSION }}
+          poetry-plugins: "poetry-plugin-export"
+
+      - name: Install Dependencies
+        run: |
+          poetry env use ${{ env.PY_VERSION }}
+          poetry install
+
+      - name: Run Pytest
+        run: make test-ci
+
+      - name: Report test coverage
+        uses: MishaKav/pytest-coverage-comment@main
+        continue-on-error: true
+        with:
+          multiple-files: |
+            Unit tests, pytest-coverage-unit.txt, pytest-unit.xml
+            Integration Tests, pytest-coverage-integration.txt, pytest-integration.xml
+            Functional Tests, pytest-coverage-functional.txt, pytest-functional.xml
+
+  create-cloudgov-services-development:
+    if: github.ref == 'refs/heads/develop'
+    name: create services (development)
+    environment: development
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+      - name: create services
+        uses: cloud-gov/cg-cli-tools@main
+        with:
+          command: bash create_cloudgov_services.sh
+          cf_org: gsa-datagov
+          cf_space: development
+          cf_username: ${{secrets.CF_SERVICE_USER}}
+          cf_password: ${{secrets.CF_SERVICE_AUTH}}
+
+  deploy-development:
+    if: github.ref == 'refs/heads/develop'
+    name: deploy (development)
+    needs:
+      - create-cloudgov-services-development
+    permissions:
+      actions: write
+      contents: read
+    uses: gsa/data.gov/.github/workflows/deploy-template.yml@main
+    with:
+      environ: development
+      app_url: https://harvest-dev.data.gov
+      app_names: '{"include":[{"app":"datagov-harvest"},{"app":"datagov-harvest-proxy"}]}'
+    secrets: inherit
+
+  network-policies:
+    name: Add network-policies
+    needs:
+      - deploy-development
+    runs-on: ubuntu-latest
+    environment: development
+    strategy:
+      fail-fast: false
+      matrix:
+        command:
+          [
+            "cf add-network-policy datagov-harvest-proxy datagov-harvest --protocol tcp --port 61443",
+            "cf add-network-policy datagov-harvest mdtranslator --protocol tcp --port 8080",
+          ]
+        environ: ["development"]
+    steps:
+      - name: Add network policy
+        uses: cloud-gov/cg-cli-tools@main
+        with:
+          command: ${{ matrix.command }}
+          cf_org: gsa-datagov
+          cf_space: ${{ matrix.environ }}
+          cf_username: ${{secrets.CF_SERVICE_USER}}
+          cf_password: ${{secrets.CF_SERVICE_AUTH}}

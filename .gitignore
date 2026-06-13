@@ -1,0 +1,51 @@
+.ruff_cache
+.DS_Store
+__pycache__/
+venv/
+credentials.py
+dist/
+
+# harvest load test log
+harvest_load.log
+
+# node
+node_modules/
+
+# any previous versions of schemas
+**/dataset_**.json
+**/catalog_**.json
+
+# openstack ( s3 mock )
+tmp/
+
+# env
+.env.secret
+requirements.txt
+
+# vscode debugger
+.vscode/*
+!.vscode/launch.json
+
+# uswds assets
+app/static/assets/*
+
+# for our placeholder image
+!app/static/assets/img
+
+#pytest
+.coverage
+.pytest_cache
+pytest-**.xml
+pytest-coverage-**.txt
+pytest_harvest_errors.csv
+
+# Dynamic test fixtures (regenerated before tests)
+tests/fixtures.json
+tests/badges/**
+
+# qa data
+qa_output/
+
+.env
+.env.*
+!.env.sample
